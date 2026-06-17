@@ -148,11 +148,12 @@ Data dipisah secara kronologis dengan rasio **Train (70%)**, **Validation (15%)*
 
 Backend mengekspos prediksi melalui endpoint berikut. Dokumentasi interaktif otomatis tersedia di `http://localhost:8000/docs`.
 
-| Method | Endpoint          | Fungsi                                                       |
-|--------|-------------------|-------------------------------------------------------------|
-| `GET`  | `/`               | Cek status server.                                          |
-| `GET`  | `/predict`        | Prediksi memakai dataset bawaan (`clean_transactions.csv`). |
-| `POST` | `/predict/upload` | Prediksi dari file `clean_transactions.csv` yang diunggah.  |
+| Method | Endpoint           | Fungsi                                                           |
+|--------|--------------------|------------------------------------------------------------------|
+| `GET`  | `/`                | Cek status server.                                               |
+| `GET`  | `/predict`         | Prediksi memakai dataset bawaan + rekomendasi keputusan.         |
+| `POST` | `/predict/upload`  | Prediksi dari file `clean_transactions.csv` yang diunggah.       |
+| `POST` | `/predict/whatif`  | Simulasi "bagaimana jika" kas minggu ini bernilai berbeda.       |
 
 Contoh respons `/predict`:
 ```json
@@ -199,3 +200,5 @@ Setelah aplikasi berjalan, buka peramban ke alamat `http://localhost:8501`.
 2. **Unggah Berkas Baru**: Anda dapat mengunggah berkas `clean_transactions.csv` terbaru; Frontend mengirimnya ke Backend untuk diproses.
 3. **Prediksi Arus Kas Bersih**: Model memproyeksikan arus kas bersih minggu depan secara otomatis.
 4. **Grafik Interaktif**: Menggambarkan grafik historis dan titik hasil proyeksi minggu depan menggunakan Plotly.
+5. **Rekomendasi Keputusan Otomatis**: Berdasarkan hasil prediksi, sistem menentukan status kas (AMAN / WASPADA / DEFISIT) dan menyarankan tindakan operasional yang spesifik.
+6. **Simulasi "Bagaimana Jika"**: Pengurus dapat mengubah estimasi kas masuk dan kas keluar minggu ini untuk melihat dampaknya terhadap prediksi minggu depan secara real-time.

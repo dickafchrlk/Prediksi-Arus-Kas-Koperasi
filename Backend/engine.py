@@ -139,13 +139,138 @@ def predict_next_week(clean_df: pd.DataFrame) -> dict:
         .to_dict(orient="records")
     )
 
+    history_values = [r["net_cash"] for r in history]
+
     return {
         "last_week": str(latest["week"]),
+        "last_cash_in": float(latest["cash_in"]),
+        "last_cash_out": float(latest["cash_out"]),
         "last_net_cash": float(latest["net_cash"]),
         "next_week": next_week_str,
         "predicted_net_cash": predicted,
         "history": history,
+        "recommendation": get_recommendation(predicted, history_values),
     }
+
+
+# ---------------------------------------------------------------------------
+# Simulasi What-If
+# ---------------------------------------------------------------------------
+def predict_whatif(clean_df: pd.DataFrame, whatif_cash_in: float, whatif_cash_out: float) -> dict:
+    """
+    Prediksi dengan skenario kas minggu terakhir diubah manual.
+
+    Pengguna memberikan nilai kas_masuk dan kas_keluar hipotetis untuk
+    minggu terakhir. Engine menghitung ulang net_cash dan semua fitur
+    turunannya, lalu memprediksi minggu berikutnya.
+
+    Mengembalikan dict yang sama dengan predict_next_week, ditambah:
+      - whatif_cash_in   : nilai kas masuk skenario
+      - whatif_cash_out  : nilai kas keluar skenario
+      - whatif_net_cash  : net cashflow skenario (cash_in - cash_out)
+    """
+    model, feature_cols = load_model()
+    weekly = build_weekly_features(clean_df)
+
+    valid = weekly.dropna(subset=["lag_1", "lag_2", "rolling_mean_3"])
+    if valid.empty:
+        raise ValueError("Data tidak cukup untuk membentuk fitur (minimal 4 minggu).")
+
+    latest = valid.iloc[-1]
+    whatif_net = whatif_cash_in - whatif_cash_out
+
+    # Hitung ulang fitur berdasarkan net_cash skenario (menggantikan latest["net_cash"]).
+    # lag_1 skenario = whatif_net, lag_2 = net_cash minggu sebelumnya (tidak berubah).
+    pred_vector = pd.DataFrame([{
+        "lag_1": whatif_net,
+        "lag_2": latest["net_cash"],
+        "rolling_mean_3": (whatif_net + latest["net_cash"] + latest["lag_1"]) / 3.0,
+        "growth_rate": (whatif_net - latest["net_cash"]) / (abs(latest["net_cash"]) + 1e-5),
+    }])
+
+    next_week = pd.to_datetime(latest["week"]) + pd.Timedelta(weeks=1)
+    predicted = float(model.predict(pred_vector[feature_cols])[0])
+
+    return {
+        "last_week": str(latest["week"]),
+        "whatif_cash_in": whatif_cash_in,
+        "whatif_cash_out": whatif_cash_out,
+        "whatif_net_cash": whatif_net,
+        "next_week": next_week.strftime("%Y-%m-%d"),
+        "predicted_net_cash": predicted,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Rekomendasi keputusan
+# ---------------------------------------------------------------------------
+def get_recommendation(predicted_net_cash: float, history_values: list) -> dict:
+    """
+    Hasilkan rekomendasi keputusan berdasarkan prediksi dan konteks historis.
+
+    Threshold ditentukan secara adaptif dari median & standar deviasi historis
+    agar relevan dengan skala keuangan koperasi yang bersangkutan.
+
+    Mengembalikan dict berisi:
+      - status  : "AMAN", "WASPADA", atau "DEFISIT"
+      - color   : warna indikator (#hex) untuk UI
+      - summary : kalimat ringkas kondisi kas
+      - actions : list rekomendasi tindakan spesifik
+    """
+    import statistics
+
+    if len(history_values) >= 2:
+        median_cash = statistics.median(history_values)
+        stdev_cash = statistics.stdev(history_values)
+        threshold_waspada = median_cash - 0.5 * stdev_cash
+    else:
+        threshold_waspada = 0.0
+
+    if predicted_net_cash < 0:
+        return {
+            "status": "DEFISIT",
+            "color": "#c62828",
+            "summary": (
+                f"Kas diprediksi DEFISIT sebesar Rp {abs(predicted_net_cash):,.0f}. "
+                "Koperasi perlu mengambil tindakan segera untuk menutup kekurangan likuiditas."
+            ),
+            "actions": [
+                "Tunda sementara pencairan pinjaman baru hingga kas pulih.",
+                "Percepat penagihan angsuran atau simpanan sukarela anggota.",
+                "Pertimbangkan penggunaan dana talangan (bridging fund) dari cadangan.",
+                "Lakukan rapat darurat pengurus untuk evaluasi arus kas mingguan.",
+            ],
+        }
+    elif predicted_net_cash < threshold_waspada:
+        return {
+            "status": "WASPADA",
+            "color": "#e65100",
+            "summary": (
+                f"Kas diprediksi positif namun tipis (Rp {predicted_net_cash:,.0f}), "
+                "di bawah rata-rata historis. Perlu kehati-hatian dalam pengeluaran minggu ini."
+            ),
+            "actions": [
+                "Prioritaskan pengeluaran operasional wajib; tunda yang bersifat opsional.",
+                "Pantau realisasi kas masuk harian lebih ketat dari biasanya.",
+                "Siapkan opsi dana cadangan jika realisasi lebih rendah dari prediksi.",
+                "Informasikan pengurus tentang kondisi kas sebelum menyetujui pengeluaran besar.",
+            ],
+        }
+    else:
+        return {
+            "status": "AMAN",
+            "color": "#2e7d32",
+            "summary": (
+                f"Kas diprediksi SURPLUS sebesar Rp {predicted_net_cash:,.0f}. "
+                "Kondisi keuangan koperasi dalam keadaan sehat untuk minggu depan."
+            ),
+            "actions": [
+                "Manfaatkan surplus untuk memperkuat cadangan likuiditas jangka pendek.",
+                "Pertimbangkan pencairan pinjaman anggota yang tertunda.",
+                "Evaluasi peluang penempatan dana idle ke instrumen simpanan berbunga.",
+                "Gunakan momentum ini untuk merencanakan program keuangan bulan berikutnya.",
+            ],
+        }
 
 
 def load_default_data() -> pd.DataFrame:

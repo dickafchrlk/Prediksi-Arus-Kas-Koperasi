@@ -7,6 +7,7 @@ Menyediakan endpoint:
 - GET  /              : cek status server.
 - GET  /predict       : prediksi memakai dataset default (clean_transactions.csv).
 - POST /predict/upload: prediksi dari file clean_transactions.csv yang diunggah.
+- POST /predict/whatif: simulasi skenario "bagaimana jika" kas minggu ini berbeda.
 
 Jalankan dengan:
     uvicorn app:app --reload --port 8000
@@ -17,6 +18,7 @@ import io
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from pydantic import BaseModel
 
 import engine
 
@@ -39,6 +41,26 @@ def predict_default():
     try:
         clean_df = engine.load_default_data()
         return engine.predict_next_week(clean_df)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+class WhatIfRequest(BaseModel):
+    cash_in: float
+    cash_out: float
+
+
+@app.post("/predict/whatif")
+def predict_whatif(body: WhatIfRequest):
+    """Simulasi skenario: prediksi jika kas minggu ini bernilai berbeda."""
+    try:
+        clean_df = engine.load_default_data()
+        result = engine.predict_whatif(clean_df, body.cash_in, body.cash_out)
+        history_values = [r["net_cash"] for r in engine.predict_next_week(clean_df)["history"]]
+        result["recommendation"] = engine.get_recommendation(result["predicted_net_cash"], history_values)
+        return result
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:

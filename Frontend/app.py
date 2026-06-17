@@ -71,6 +71,17 @@ def fetch_prediction_upload(uploaded_file):
     return resp.json()
 
 
+def fetch_whatif(cash_in: float, cash_out: float):
+    """Kirim skenario what-if ke Backend (POST /predict/whatif)."""
+    resp = requests.post(
+        f"{API_BASE_URL}/predict/whatif",
+        json={"cash_in": cash_in, "cash_out": cash_out},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
 # ---------------------------------------------------------------------------
 # Header
 # ---------------------------------------------------------------------------
@@ -132,11 +143,15 @@ except requests.exceptions.HTTPError as e:
 # ---------------------------------------------------------------------------
 if result is not None:
     last_week = result["last_week"]
+    last_cash_in = result.get("last_cash_in", 0.0)
+    last_cash_out = result.get("last_cash_out", 0.0)
     last_net = result["last_net_cash"]
     next_week = result["next_week"]
     predicted = result["predicted_net_cash"]
     history = pd.DataFrame(result["history"])
+    rec = result.get("recommendation", {})
 
+    # --- KPI Cards ---
     col1, col2, col3 = st.columns(3)
     with col1:
         st.markdown(f"""
@@ -155,10 +170,11 @@ if result is not None:
         </div>
         """, unsafe_allow_html=True)
     with col3:
+        pred_color = rec.get("color", "#2e7d32" if predicted >= 0 else "#c62828")
         st.markdown(f"""
-        <div class="metric-card" style="border-left-color: #e74c3c;">
+        <div class="metric-card" style="border-left-color: {pred_color};">
             <div class="metric-label">🔮 Proyeksi Minggu Depan ({next_week})</div>
-            <div class="metric-value" style="color: {'#2e7d32' if predicted >= 0 else '#c62828'}">
+            <div class="metric-value" style="color: {pred_color};">
                 Rp {predicted:,.2f}
             </div>
         </div>
@@ -166,7 +182,11 @@ if result is not None:
 
     st.markdown("---")
 
-    tab1, tab2 = st.tabs(["📊 Tren & Proyeksi Mingguan", "📋 Tabel Data Mingguan"])
+    tab1, tab2, tab3 = st.tabs([
+        "📊 Tren & Proyeksi Mingguan",
+        "📋 Tabel Data Mingguan",
+        "🧪 Simulasi & Rekomendasi",
+    ])
 
     with tab1:
         st.subheader("Kurva Historis vs Proyeksi Arus Kas Bersih")
@@ -198,6 +218,102 @@ if result is not None:
         display_df = history.copy()
         display_df["net_cash"] = display_df["net_cash"].apply(lambda x: f"Rp {x:,.2f}")
         display_df = display_df.rename(columns={"week": "Minggu", "net_cash": "Net Cashflow"})
-        st.dataframe(display_df, use_container_width=True)
+        st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+    with tab3:
+        st.subheader("Rekomendasi Keputusan Berdasarkan Prediksi")
+
+        # --- Rekomendasi dari prediksi utama ---
+        if rec:
+            status_color = rec.get("color", "#333")
+            st.markdown(f"""
+            <div style="border-left: 6px solid {status_color}; padding: 1rem 1.2rem;
+                        background: #fafafa; border-radius: 5px; margin-bottom: 1.2rem;">
+                <strong style="color: {status_color}; font-size: 1.1rem;">
+                    Status Kas: {rec.get('status', '-')}
+                </strong><br><br>
+                {rec.get('summary', '')}
+            </div>
+            """, unsafe_allow_html=True)
+            st.markdown("**Tindakan yang Disarankan:**")
+            for action in rec.get("actions", []):
+                st.markdown(f"- {action}")
+
+        st.markdown("---")
+
+        # --- Simulasi What-If ---
+        st.subheader("Simulasi \"Bagaimana Jika\" (What-If)")
+        st.caption(
+            "Ubah estimasi kas masuk dan kas keluar minggu ini untuk melihat "
+            "dampaknya terhadap prediksi minggu depan."
+        )
+
+        col_in, col_out = st.columns(2)
+        with col_in:
+            whatif_in = st.number_input(
+                "Estimasi Kas Masuk Minggu Ini (Rp)",
+                min_value=0.0,
+                value=float(last_cash_in),
+                step=500_000.0,
+                format="%.0f",
+            )
+        with col_out:
+            whatif_out = st.number_input(
+                "Estimasi Kas Keluar Minggu Ini (Rp)",
+                min_value=0.0,
+                value=float(last_cash_out),
+                step=500_000.0,
+                format="%.0f",
+            )
+
+        whatif_net_preview = whatif_in - whatif_out
+        net_color = "#2e7d32" if whatif_net_preview >= 0 else "#c62828"
+        st.markdown(
+            f"**Net Cashflow Skenario:** "
+            f"<span style='color:{net_color}; font-weight:700;'>Rp {whatif_net_preview:,.0f}</span>",
+            unsafe_allow_html=True,
+        )
+
+        if st.button("Hitung Simulasi", type="primary"):
+            try:
+                wi = fetch_whatif(whatif_in, whatif_out)
+                wi_pred = wi["predicted_net_cash"]
+                wi_rec = wi.get("recommendation", {})
+                delta = wi_pred - predicted
+
+                st.markdown("#### Hasil Simulasi")
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Prediksi Awal (Rp)", f"{predicted:,.0f}")
+                c2.metric(
+                    "Prediksi Skenario (Rp)",
+                    f"{wi_pred:,.0f}",
+                    delta=f"{delta:+,.0f}",
+                    delta_color="normal",
+                )
+                c3.metric(
+                    "Selisih",
+                    f"{abs(delta):,.0f}",
+                    delta="naik" if delta >= 0 else "turun",
+                    delta_color="normal" if delta >= 0 else "inverse",
+                )
+
+                if wi_rec:
+                    wi_color = wi_rec.get("color", "#333")
+                    st.markdown(f"""
+                    <div style="border-left: 6px solid {wi_color}; padding: 1rem 1.2rem;
+                                background: #fafafa; border-radius: 5px; margin-top: 1rem;">
+                        <strong style="color: {wi_color};">
+                            Status Skenario: {wi_rec.get('status', '-')}
+                        </strong><br><br>
+                        {wi_rec.get('summary', '')}
+                    </div>
+                    """, unsafe_allow_html=True)
+                    st.markdown("**Tindakan yang Disarankan:**")
+                    for action in wi_rec.get("actions", []):
+                        st.markdown(f"- {action}")
+
+            except requests.exceptions.HTTPError as e:
+                detail = e.response.json().get("detail", str(e)) if e.response is not None else str(e)
+                st.error(f"❌ Error dari Backend: {detail}")
 else:
     st.info("💡 Aktifkan mode unggah dan pilih berkas clean_transactions.csv untuk memulai.")
