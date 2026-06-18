@@ -248,34 +248,38 @@ if result is not None:
             "dampaknya terhadap prediksi minggu depan."
         )
 
-        col_in, col_out = st.columns(2)
-        with col_in:
-            whatif_in = st.number_input(
-                "Estimasi Kas Masuk Minggu Ini (Rp)",
-                min_value=0.0,
-                value=float(last_cash_in),
-                step=500_000.0,
-                format="%.0f",
-            )
-        with col_out:
-            whatif_out = st.number_input(
-                "Estimasi Kas Keluar Minggu Ini (Rp)",
-                min_value=0.0,
-                value=float(last_cash_out),
-                step=500_000.0,
-                format="%.0f",
-            )
+        with st.form("what_if_form"):
+            col_in, col_out = st.columns(2)
+            with col_in:
+                whatif_in = st.number_input(
+                    "Estimasi Kas Masuk Minggu Ini (Rp)",
+                    min_value=0.0,
+                    value=float(last_cash_in),
+                    step=500_000.0,
+                    format="%.0f",
+                )
+            with col_out:
+                whatif_out = st.number_input(
+                    "Estimasi Kas Keluar Minggu Ini (Rp)",
+                    min_value=0.0,
+                    value=float(last_cash_out),
+                    step=500_000.0,
+                    format="%.0f",
+                )
+            
+            submit_button = st.form_submit_button("Hitung Simulasi", type="primary")
 
-        whatif_net_preview = whatif_in - whatif_out
-        net_color = "#2e7d32" if whatif_net_preview >= 0 else "#c62828"
-        st.markdown(
-            f"**Net Cashflow Skenario:** "
-            f"<span style='color:{net_color}; font-weight:700;'>Rp {whatif_net_preview:,.0f}</span>",
-            unsafe_allow_html=True,
-        )
-
-        if st.button("Hitung Simulasi", type="primary"):
+        if submit_button:
             try:
+                # Hitung net cashflow skenario hanya saat tombol ditekan
+                whatif_net_preview = whatif_in - whatif_out
+                net_color = "#2e7d32" if whatif_net_preview >= 0 else "#c62828"
+                st.markdown(
+                    f"**Net Cashflow Skenario:** "
+                    f"<span style='color:{net_color}; font-weight:700;'>Rp {whatif_net_preview:,.0f}</span>",
+                    unsafe_allow_html=True,
+                )
+
                 wi = fetch_whatif(whatif_in, whatif_out)
                 wi_pred = wi["predicted_net_cash"]
                 wi_rec = wi.get("recommendation", {})
