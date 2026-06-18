@@ -14,8 +14,6 @@ Lalu jalankan Frontend:
     streamlit run app.py
 """
 
-import io
-
 import pandas as pd
 import plotly.graph_objects as go
 import requests
@@ -71,6 +69,17 @@ def fetch_prediction_upload(file_obj):
     return resp.json()
 
 
+def fetch_prediction_merge(manual_rows: list):
+    """Kirim data manual ke backend — digabung dengan dataset default di sana."""
+    resp = requests.post(
+        f"{API_BASE_URL}/predict/merge",
+        json=manual_rows,
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
 def fetch_whatif(cash_in: float, cash_out: float):
     resp = requests.post(
         f"{API_BASE_URL}/predict/whatif",
@@ -107,6 +116,7 @@ upload_mode = st.sidebar.checkbox(
 # --- Input manual ---
 st.sidebar.markdown("---")
 st.sidebar.subheader("Input Manual Transaksi")
+st.sidebar.caption("Data manual akan digabung dengan dataset default sebelum diprediksi.")
 
 if "manual_rows" not in st.session_state:
     st.session_state["manual_rows"] = []
@@ -158,17 +168,10 @@ with st.sidebar.expander("ℹ️ Spesifikasi Model", expanded=True):
 result = None
 
 try:
-    # Prioritas: manual > upload > default
+    # Prioritas: manual (merge) > upload CSV > default
     if run_manual and st.session_state["manual_rows"]:
-        df_manual = pd.DataFrame(st.session_state["manual_rows"])
-        csv_bytes = df_manual.to_csv(index=False).encode()
-
-        class _FakeFile:
-            name = "manual.csv"
-            def getvalue(self): return csv_bytes
-
-        result = fetch_prediction_upload(_FakeFile())
-        st.sidebar.success("Prediksi dari data manual berhasil!")
+        result = fetch_prediction_merge(st.session_state["manual_rows"])
+        st.sidebar.success("Prediksi dari gabungan data default + manual berhasil!")
 
     elif upload_mode:
         st.sidebar.subheader("Unggah clean_transactions.csv")
@@ -237,9 +240,9 @@ if result is not None:
     st.markdown("---")
 
     tab1, tab2, tab3 = st.tabs([
-        "Tren & Proyeksi Mingguan",
-        "Tabel Data Mingguan",
-        "Simulasi & Rekomendasi",
+        "📊 Tren & Proyeksi Mingguan",
+        "📋 Tabel Data Mingguan",
+        "🧪 Simulasi & Rekomendasi",
     ])
 
     # ---- Tab 1: Chart ----
@@ -276,7 +279,6 @@ if result is not None:
         display_df = display_df.rename(columns={"week": "Minggu", "net_cash": "Net Cashflow"})
         st.dataframe(display_df, use_container_width=True, hide_index=True)
 
-        # Tampilkan data manual yang tersimpan (jika ada)
         if st.session_state["manual_rows"]:
             st.markdown("---")
             st.subheader("Data Manual yang Tersimpan")
@@ -289,7 +291,6 @@ if result is not None:
 
     # ---- Tab 3: Simulasi & Rekomendasi ----
     with tab3:
-        # Rekomendasi dari prediksi utama
         st.subheader("Rekomendasi Keputusan")
         if rec:
             status_color = rec.get("color", "#333")
@@ -310,7 +311,6 @@ if result is not None:
 
         st.markdown("---")
 
-        # Simulasi What-If
         st.subheader('Simulasi "Bagaimana Jika" (What-If)')
         st.caption(
             "Ubah estimasi kas masuk dan kas keluar minggu ini untuk melihat "
