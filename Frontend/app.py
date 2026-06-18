@@ -120,23 +120,27 @@ st.sidebar.caption("Data manual akan digabung dengan dataset default sebelum dip
 
 if "manual_rows" not in st.session_state:
     st.session_state["manual_rows"] = []
+if "manual_prediction_result" not in st.session_state:
+    st.session_state["manual_prediction_result"] = None
 
 with st.sidebar.expander("Tambah data transaksi harian", expanded=False):
-    tgl = st.date_input("Tanggal")
-    m_in = st.number_input(
-        "Kas Masuk (Rp)", min_value=0.0, step=500_000.0, format="%.0f", key="m_in"
-    )
-    m_out = st.number_input(
-        "Kas Keluar (Rp)", min_value=0.0, step=500_000.0, format="%.0f", key="m_out"
-    )
-
-    if st.button("Tambah baris"):
-        st.session_state["manual_rows"].append({
-            "TANGGAL": str(tgl),
-            "CASH_IN": float(m_in),
-            "CASH_OUT": float(m_out),
-        })
-        st.success(f"Ditambahkan: {tgl}")
+    with st.form("manual_input_form", clear_on_submit=True):
+        tgl = st.date_input("Tanggal")
+        m_in = st.number_input(
+            "Kas Masuk (Rp)", min_value=0.0, step=500_000.0, format="%.0f", key="m_in_manual"
+        )
+        m_out = st.number_input(
+            "Kas Keluar (Rp)", min_value=0.0, step=500_000.0, format="%.0f", key="m_out_manual"
+        )
+        tambah = st.form_submit_button("Tambah baris")
+        
+        if tambah:
+            st.session_state["manual_rows"].append({
+                "TANGGAL": str(tgl),
+                "CASH_IN": float(m_in),
+                "CASH_OUT": float(m_out),
+            })
+            st.success(f"Ditambahkan: {tgl}")
 
 if st.session_state["manual_rows"]:
     st.sidebar.markdown(f"**{len(st.session_state['manual_rows'])} baris tersimpan**")
@@ -149,6 +153,7 @@ if st.session_state["manual_rows"]:
 
     if reset_manual:
         st.session_state["manual_rows"] = []
+        st.session_state["manual_prediction_result"] = None
         st.rerun()
 else:
     run_manual = False
@@ -171,11 +176,14 @@ with st.sidebar.expander("ℹ️ Spesifikasi & Akurasi Model", expanded=True):
 result = None
 
 try:
-    # Prioritas: manual (merge) > upload CSV > default
+    # Hitung prediksi jika tombol "Prediksi ▶" ditekan
     if run_manual and st.session_state["manual_rows"]:
-        result = fetch_prediction_merge(st.session_state["manual_rows"])
+        st.session_state["manual_prediction_result"] = fetch_prediction_merge(st.session_state["manual_rows"])
         st.sidebar.success("Prediksi dari gabungan data default + manual berhasil!")
 
+    # Tentukan data yang disajikan di dashboard
+    if st.session_state["manual_prediction_result"] is not None and st.session_state["manual_rows"]:
+        result = st.session_state["manual_prediction_result"]
     elif upload_mode:
         st.sidebar.subheader("Unggah clean_transactions.csv")
         uploaded_file = st.sidebar.file_uploader("Pilih file CSV bersih", type="csv")
@@ -184,7 +192,6 @@ try:
             st.sidebar.success("Prediksi berhasil dihitung dari file unggahan!")
         else:
             st.sidebar.warning("Silakan unggah file clean_transactions.csv untuk memulai.")
-
     else:
         result = fetch_prediction_default()
 
