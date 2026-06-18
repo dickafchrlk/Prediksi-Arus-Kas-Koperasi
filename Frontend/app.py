@@ -144,11 +144,14 @@ else:
     run_manual = False
 
 st.sidebar.markdown("---")
-with st.sidebar.expander("ℹ️ Spesifikasi Model", expanded=True):
+with st.sidebar.expander("ℹ️ Spesifikasi & Akurasi Model", expanded=True):
     st.markdown("""
     * **Model**: XGBoost Regressor
     * **Skala Waktu**: Mingguan (Weekly)
-    * **Target**: Net Cashflow minggu depan (t+1)
+    * **Target**: Net Cashflow minggu depan ($t+1$)
+    * **Akurasi Model (Test Set)**:
+      * **MAE**: Rp 4,207,752
+      * **RMSE**: Rp 8,723,659
     """)
 
 
@@ -236,36 +239,74 @@ if result is not None:
 
     st.markdown("---")
 
-    tab1, tab2, tab3 = st.tabs([
+    tab1, tab2, tab3, tab4 = st.tabs([
         "Tren & Proyeksi Mingguan",
         "Tabel Data Mingguan",
         "Simulasi & Rekomendasi",
+        "Kinerja & Akurasi Model",
     ])
 
     # ---- Tab 1: Chart ----
     with tab1:
-        st.subheader("Kurva Historis vs Proyeksi Arus Kas Bersih")
-        plot_df = history.tail(15)
-
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(
-            x=plot_df["week"], y=plot_df["net_cash"],
-            mode="lines+markers", name="Net Cashflow Historis",
-            line=dict(color="#2c5364", width=3), marker=dict(size=8),
-        ))
-        fig.add_trace(go.Scatter(
-            x=[plot_df["week"].iloc[-1], next_week],
-            y=[plot_df["net_cash"].iloc[-1], predicted],
-            mode="lines+markers", name="Proyeksi Minggu Depan (XGBoost)",
-            line=dict(color="#e74c3c", width=3, dash="dash"),
-            marker=dict(size=8, symbol="x"),
-        ))
-        fig.update_layout(
-            title="Tren Mingguan Arus Kas Bersih Koperasi (Rupiah)",
-            xaxis_title="Minggu (Tanggal Mulai)", yaxis_title="Nominal (Rp)",
-            legend_title="Kategori", hovermode="x unified",
-            margin=dict(l=20, r=20, t=50, b=20), height=500,
+        # Hitung saldo kumulatif untuk grafik saldo masa depan
+        history_cum = history.copy()
+        history_cum["balance"] = history_cum["net_cash"].cumsum()
+        
+        plot_df = history_cum.tail(15)
+        
+        chart_type = st.radio(
+            "Pilih Jenis Grafik:",
+            ["Arus Kas Bersih (Net Cashflow)", "Akumulasi Saldo Kas (Future Balance)"],
+            horizontal=True,
+            key="chart_type_selector"
         )
+        
+        fig = go.Figure()
+        
+        if chart_type == "Arus Kas Bersih (Net Cashflow)":
+            st.subheader("Kurva Historis vs Proyeksi Arus Kas Bersih")
+            fig.add_trace(go.Scatter(
+                x=plot_df["week"], y=plot_df["net_cash"],
+                mode="lines+markers", name="Net Cashflow Historis",
+                line=dict(color="#2c5364", width=3), marker=dict(size=8),
+            ))
+            fig.add_trace(go.Scatter(
+                x=[plot_df["week"].iloc[-1], next_week],
+                y=[plot_df["net_cash"].iloc[-1], predicted],
+                mode="lines+markers", name="Proyeksi Minggu Depan (XGBoost)",
+                line=dict(color="#e74c3c", width=3, dash="dash"),
+                marker=dict(size=8, symbol="x"),
+            ))
+            fig.update_layout(
+                title="Tren Mingguan Arus Kas Bersih Koperasi (Rupiah)",
+                xaxis_title="Minggu (Tanggal Mulai)", yaxis_title="Nominal (Rp)",
+                legend_title="Kategori", hovermode="x unified",
+                margin=dict(l=20, r=20, t=50, b=20), height=500,
+            )
+        else:
+            st.subheader("Kurva Historis vs Proyeksi Akumulasi Saldo Kas")
+            last_balance = plot_df["balance"].iloc[-1]
+            predicted_balance = last_balance + predicted
+            
+            fig.add_trace(go.Scatter(
+                x=plot_df["week"], y=plot_df["balance"],
+                mode="lines+markers", name="Saldo Kas Historis",
+                line=dict(color="#1b5e20", width=3), marker=dict(size=8),
+            ))
+            fig.add_trace(go.Scatter(
+                x=[plot_df["week"].iloc[-1], next_week],
+                y=[last_balance, predicted_balance],
+                mode="lines+markers", name="Proyeksi Saldo Minggu Depan (XGBoost)",
+                line=dict(color="#e74c3c", width=3, dash="dash"),
+                marker=dict(size=8, symbol="x"),
+            ))
+            fig.update_layout(
+                title="Tren Akumulasi Saldo Kas Koperasi (Rupiah)",
+                xaxis_title="Minggu (Tanggal Mulai)", yaxis_title="Saldo Kas (Rp)",
+                legend_title="Kategori", hovermode="x unified",
+                margin=dict(l=20, r=20, t=50, b=20), height=500,
+            )
+            
         st.plotly_chart(fig, use_container_width=True)
 
     # ---- Tab 2: Tabel ----
@@ -317,65 +358,127 @@ if result is not None:
             "dampaknya terhadap prediksi minggu depan."
         )
 
-        col_in, col_out = st.columns(2)
-        with col_in:
-            whatif_in = st.number_input(
-                "Estimasi Kas Masuk Minggu Ini (Rp)",
-                min_value=0.0, value=float(last_cash_in),
-                step=500_000.0, format="%.0f",
-            )
-        with col_out:
-            whatif_out = st.number_input(
-                "Estimasi Kas Keluar Minggu Ini (Rp)",
-                min_value=0.0, value=float(last_cash_out),
-                step=500_000.0, format="%.0f",
-            )
+        # Inisialisasi state untuk menyimpan hasil simulasi agar tidak hilang saat rerun
+        if "whatif_result" not in st.session_state:
+            st.session_state["whatif_result"] = None
+        if "whatif_inputs" not in st.session_state:
+            st.session_state["whatif_inputs"] = (float(last_cash_in), float(last_cash_out))
+        if "last_predicted" not in st.session_state:
+            st.session_state["last_predicted"] = predicted
 
-        whatif_net_preview = whatif_in - whatif_out
-        net_color = "#2e7d32" if whatif_net_preview >= 0 else "#c62828"
-        st.markdown(
-            f"**Net Cashflow Skenario:** "
-            f"<span style='color:{net_color}; font-weight:700;'>Rp {whatif_net_preview:,.0f}</span>",
-            unsafe_allow_html=True,
-        )
+        # Reset jika data utama berubah
+        if st.session_state["last_predicted"] != predicted:
+            st.session_state["last_predicted"] = predicted
+            st.session_state["whatif_result"] = None
+            st.session_state["whatif_inputs"] = (float(last_cash_in), float(last_cash_out))
 
-        if st.button("Hitung Simulasi", type="primary"):
+        # Menggunakan st.form agar input tidak memicu re-run dan kalkulasi otomatis setiap kali nilainya berubah
+        with st.form("whatif_form"):
+            col_in, col_out = st.columns(2)
+            with col_in:
+                whatif_in = st.number_input(
+                    "Estimasi Kas Masuk Minggu Ini (Rp)",
+                    min_value=0.0, value=st.session_state["whatif_inputs"][0],
+                    step=500_000.0, format="%.0f",
+                )
+            with col_out:
+                whatif_out = st.number_input(
+                    "Estimasi Kas Keluar Minggu Ini (Rp)",
+                    min_value=0.0, value=st.session_state["whatif_inputs"][1],
+                    step=500_000.0, format="%.0f",
+                )
+            submit_button = st.form_submit_button("Hitung Simulasi", type="primary")
+
+        if submit_button:
             try:
-                wi      = fetch_whatif(whatif_in, whatif_out)
-                wi_pred = wi["predicted_net_cash"]
-                wi_rec  = wi.get("recommendation", {})
-                delta   = wi_pred - predicted
-
-                st.markdown("#### Hasil Simulasi")
-                c1, c2, c3 = st.columns(3)
-                c1.metric("Prediksi Awal (Rp)", f"{predicted:,.0f}")
-                c2.metric(
-                    "Prediksi Skenario (Rp)", f"{wi_pred:,.0f}",
-                    delta=f"{delta:+,.0f}", delta_color="normal",
-                )
-                c3.metric(
-                    "Selisih", f"{abs(delta):,.0f}",
-                    delta="naik" if delta >= 0 else "turun",
-                    delta_color="normal" if delta >= 0 else "inverse",
-                )
-
-                if wi_rec:
-                    wi_color = wi_rec.get("color", "#333")
-                    st.markdown(f"""
-                    <div class="rec-box" style="border-left: 6px solid {wi_color}; margin-top:1rem;">
-                        <strong style="color:{wi_color};">
-                            Status Skenario: {wi_rec.get("status", "-")}
-                        </strong><br><br>
-                        {wi_rec.get("summary", "")}
-                    </div>
-                    """, unsafe_allow_html=True)
-                    st.markdown("**Tindakan yang Disarankan:**")
-                    for action in wi_rec.get("actions", []):
-                        st.markdown(f"- {action}")
-
+                wi = fetch_whatif(whatif_in, whatif_out)
+                st.session_state["whatif_result"] = wi
+                st.session_state["whatif_inputs"] = (whatif_in, whatif_out)
             except requests.exceptions.HTTPError as e:
                 detail = e.response.json().get("detail", str(e)) if e.response is not None else str(e)
                 st.error(f"Error dari Backend: {detail}")
+                st.session_state["whatif_result"] = None
+
+        # Tampilkan hasil simulasi jika sudah pernah dihitung
+        if st.session_state["whatif_result"] is not None:
+            wi = st.session_state["whatif_result"]
+            wi_in, wi_out = st.session_state["whatif_inputs"]
+            wi_pred = wi["predicted_net_cash"]
+            wi_rec  = wi.get("recommendation", {})
+            delta   = wi_pred - predicted
+
+            whatif_net_preview = wi_in - wi_out
+            net_color = "#2e7d32" if whatif_net_preview >= 0 else "#c62828"
+            st.markdown(
+                f"**Net Cashflow Skenario:** "
+                f"<span style='color:{net_color}; font-weight:700;'>Rp {whatif_net_preview:,.0f}</span>",
+                unsafe_allow_html=True,
+            )
+
+            st.markdown("#### Hasil Simulasi")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Prediksi Awal (Rp)", f"{predicted:,.0f}")
+            c2.metric(
+                "Prediksi Skenario (Rp)", f"{wi_pred:,.0f}",
+                delta=f"{delta:+,.0f}", delta_color="normal",
+            )
+            c3.metric(
+                "Selisih", f"{abs(delta):,.0f}",
+                delta="naik" if delta >= 0 else "turun",
+                delta_color="normal" if delta >= 0 else "inverse",
+            )
+
+            if wi_rec:
+                wi_color = wi_rec.get("color", "#333")
+                st.markdown(f"""
+                <div class="rec-box" style="border-left: 6px solid {wi_color}; margin-top:1rem;">
+                    <strong style="color:{wi_color};">
+                        Status Skenario: {wi_rec.get("status", "-")}
+                    </strong><br><br>
+                    {wi_rec.get("summary", "")}
+                </div>
+                """, unsafe_allow_html=True)
+                st.markdown("**Tindakan yang Disarankan:**")
+                for action in wi_rec.get("actions", []):
+                    st.markdown(f"- {action}")
+
+    # ---- Tab 4: Kinerja & Akurasi Model ----
+    with tab4:
+        st.subheader("Metrik Kinerja & Akurasi Model (XGBoost)")
+        st.markdown(
+            "Berikut adalah hasil evaluasi model XGBoost Regressor pada *test set* "
+            "(data historis independen yang tidak digunakan saat pelatihan model):"
+        )
+        
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(
+            label="MAE (Mean Absolute Error)",
+            value="Rp 4,207,752",
+            help="Rata-rata selisih absolut antara prediksi dan nilai kas aktual."
+        )
+        m2.metric(
+            label="RMSE (Root Mean Squared Error)",
+            value="Rp 8,723,659",
+            help="Akurasi dengan sensitivitas lebih tinggi terhadap kesalahan besar."
+        )
+        m3.metric(
+            label="MAPE (Mean Abs. Percentage Error)",
+            value="133.99%",
+            help="Rata-rata persentase kesalahan relatif terhadap nilai aktual."
+        )
+        m4.metric(
+            label="R² Score (Koefisien Determinasi)",
+            value="0.0601",
+            help="Proporsi varians data target yang dapat dijelaskan oleh fitur model."
+        )
+        
+        st.info(
+            "💡 **Interpretasi untuk Pengurus Koperasi:**\n\n"
+            "- **Mean Absolute Error (MAE) sebesar Rp 4,2 Juta** mengindikasikan bahwa rata-rata "
+            "penyimpangan prediksi model terhadap realisasi arus kas bersih mingguan berkisar +/- Rp 4.207.752.\n"
+            "- Nilai RMSE lebih tinggi dibanding MAE menunjukkan adanya beberapa minggu dengan "
+            "fluktuasi transaksi ekstrem (anomali kas masuk/keluar besar mendadak) yang menantang bagi model."
+        )
 
 else:
     st.info("Aktifkan mode unggah atau gunakan input manual di sidebar untuk memulai.")
